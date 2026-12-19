@@ -220,13 +220,33 @@ el('jpg').addEventListener('click',()=>{
    ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
    ctx.drawImage(img,0,0,canvas.width,canvas.height);
    URL.revokeObjectURL(url);
-   // Use a data URL for better compatibility with Android Chrome/PWA downloads.
-   try{
-     const data=canvas.toDataURL('image/jpeg',0.96);
+
+   const filename=`tabela_${el('w').value}x${el('h').value}.jpg`;
+   const saveBlob=(jpgBlob)=>{
+     if(!jpgBlob){alert('JPG oluşturulamadı. SVG indirmeyi deneyin.');return;}
+     const jpgUrl=URL.createObjectURL(jpgBlob);
      const a=document.createElement('a');
-     a.href=data;
-     a.download=`tabela_${el('w').value}x${el('h').value}.jpg`;
-     document.body.appendChild(a);a.click();a.remove();
+     a.href=jpgUrl;
+     a.download=filename;
+     a.style.display='none';
+     document.body.appendChild(a);
+     a.click();
+     a.remove();
+     setTimeout(()=>URL.revokeObjectURL(jpgUrl),10000);
+   };
+
+   try{
+     if(canvas.toBlob){
+       canvas.toBlob(saveBlob,'image/jpeg',0.96);
+     }else{
+       const data=canvas.toDataURL('image/jpeg',0.96);
+       const a=document.createElement('a');
+       a.href=data;
+       a.download=filename;
+       document.body.appendChild(a);
+       a.click();
+       a.remove();
+     }
    }catch(err){
      alert('JPG kaydedilemedi. Tarayıcı indirme iznini kontrol edin.');
    }
