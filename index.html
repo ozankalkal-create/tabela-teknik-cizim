@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="tr">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#ffffff"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icons/icon-192.png">
 <title>Tabela Teknik Çizim</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eef0f1;color:#252525;font:14px Arial,sans-serif}
@@ -17,11 +17,12 @@ button.primary{background:#333;color:white}.preview{padding:12px;min-width:0}
 #drawing{display:block;width:100%;height:auto;min-height:0;background:#fff;overflow:visible}
 .result{margin-top:12px;background:#f7f7f7;border:1px solid #ddd;border-radius:4px;padding:10px;line-height:1.6;font-size:13px}
 .note{font-size:11px;color:#666;line-height:1.4}
-@media(max-width:850px){main{grid-template-columns:1fr}}
+@media(max-width:850px){main{grid-template-columns:1fr;margin:8px auto;padding:0 8px;gap:10px}.panel{padding:12px}.preview{padding:8px}header{padding:12px 14px}header p{font-size:12px}}
+@media(max-width:600px){body{font-size:14px}h1{font-size:18px}.row{gap:7px}.row>div{min-width:0}input{font-size:16px;padding:11px 9px}button{font-size:15px;padding:13px 10px}#drawing{min-width:680px;width:100%;height:auto}.preview{overflow-x:auto}.preview-title{position:sticky;left:0}}
 @media print{body{background:white}header,.panel,.preview-title{display:none!important}main{display:block;margin:0;padding:0}.preview{border:0;padding:0}#drawing{width:100%;min-height:0}}
 </style></head>
 <body>
-<header><h1>Tabela Teknik Çizim Uygulaması</h1><p>İnce çizgili, santimetre ölçülü ön görünüş • SVG ve PDF çıktısı</p></header>
+<header><h1>Tabela Teknik Çizim Uygulaması</h1><p>İnce çizgili, santimetre ölçülü ön görünüş • SVG, JPG ve PDF çıktısı</p></header>
 <main>
 <section class="panel">
 <h2>Ölçü ayarları</h2>
@@ -52,67 +53,160 @@ button.primary{background:#333;color:white}.preview{padding:12px;min-width:0}
 <script>
 const el=id=>document.getElementById(id);
 let exportSvg='';
+let lastError='';
 const cm=v=>String(Math.round(v));
-function render(showErrors=false){
- const w=Number(el('w').value),h=Number(el('h').value);
- const cols=Math.floor(Number(el('cols').value)),rows=Math.floor(Number(el('rows').value));
- const r=Number(el('reduction').value),edge=Number(el('edge').value),gap=Number(el('gap').value);
- if(![w,h,cols,rows,r,edge,gap].every(Number.isFinite)||w<=0||h<=0||cols<1||rows<1||r<0||edge<0||gap<0){
-   if(showErrors) alert('Lütfen geçerli ölçüler girin.'); return false;
+function render(){
+ lastError='';
+ const inputW=Number(el('w').value),inputH=Number(el('h').value);
+ const requestedCols=Math.floor(Number(el('cols').value)),rows=Math.floor(Number(el('rows').value));
+ const reduction=Number(el('reduction').value),edge=Number(el('edge').value),gap=Number(el('gap').value);
+ if(![inputW,inputH,requestedCols,rows,reduction,edge,gap].every(Number.isFinite)||
+    inputW<=0||inputH<=0||requestedCols<1||rows<1||reduction<0||edge<0||gap<0){
+   lastError='Lütfen geçerli ölçüler girin.'; return false;
  }
- const fw=w-r,fh=h-r;
- const clearW=(fw-2*edge-(cols-1)*gap)/cols;
- const clearH=(fh-2*edge-(rows-1)*gap)/rows;
- if(fw<=0||fh<=0||clearW<=0||clearH<=0){
-   if(showErrors) alert('Kenar ve ara profil payları toplam ölçüye sığmıyor. Ölçüleri kontrol edip tekrar deneyin.'); return false;
+ const fw=inputW-reduction,fh=inputH-reduction;
+ const innerH=fh-2*edge;
+ if(fw<=0||fh<=0||innerH<=0){
+   lastError='Kenar ve ara profil payları toplam ölçüye sığmıyor. Ölçüleri kontrol edin.'; return false;
  }
- const left=22,top=25,right=14,bottom=18;
- const vw=left+fw+right,vh=top+fh+bottom;
+
+ // 6 m profile rule: each module is measured independently.
+ // Example: 799 cm becomes 599 + 200 cm. Each module keeps its own
+ // 3 cm start/end edge allowance; do NOT add another 3 cm between modules.
+ let segmentWidths=[];
+ if(fw<=600){
+   segmentWidths=[fw];
+ }else{
+   let remaining=fw;
+   while(remaining>600){
+     segmentWidths.push(599);
+     remaining-=599;
+   }
+   if(remaining>0) segmentWidths.push(remaining);
+ }
+ const totalSegmentWidth=segmentWidths.reduce((a,b)=>a+b,0);
+ const totalJoints=0;
+ if(segmentWidths.some(v=>v<=2*edge) || totalSegmentWidth<=0){
+   lastError='6 metre profil bölümleri için kalan ölçü yeterli değil. Ölçüleri kontrol edin.'; return false;
+ }
+
+ // Spread the requested total column count proportionally across sections.
+ // Example: 849 cm with 8 columns => 5 columns in the 599 cm section + 3 in the tail.
+ let remainingCols=requestedCols;
+ let remainingWidth=totalSegmentWidth;
+ const sectionCols=[];
+ for(let i=0;i<segmentWidths.length;i++){
+   const leftSections=segmentWidths.length-i;
+   let count;
+   if(leftSections===1) count=remainingCols;
+   else{
+     count=Math.floor(remainingCols*segmentWidths[i]/remainingWidth);
+     count=Math.max(1,Math.min(count,remainingCols-(leftSections-1)));
+   }
+   sectionCols.push(count);
+   remainingCols-=count;
+   remainingWidth-=segmentWidths[i];
+ }
+ const netWidths=segmentWidths.map(v=>v-2*edge);
+ const cellHeights=(innerH-(rows-1)*gap)/rows;
+ if(cellHeights<=0 || segmentWidths.some((v,i)=>(v-2*edge-(sectionCols[i]-1)*gap)/sectionCols[i]<=0)){
+   lastError='Kenar ve ara profil payları bölme sayısına sığmıyor. Ölçüleri kontrol edin.'; return false;
+ }
+
+ // Drawing coordinate system is centimeters. Margins reserve dimension-label space.
+ const isSplit=segmentWidths.length>1;
+ const left=isSplit?64:58, top=isSplit?72:68, right=isSplit?54:42, bottom=isSplit?94:24;
+ const totalWidth=fw;
+ const vw=left+totalWidth+right, vh=top+fh+bottom;
  const x=left,y=top;
  let parts=[]; const add=t=>parts.push(t);
- add(`<rect x="${x}" y="${y}" width="${fw}" height="${fh}" class="outline"/>`);
- add(`<rect x="${x+edge}" y="${y+edge}" width="${fw-2*edge}" height="${fh-2*edge}" class="outline"/>`);
- // Vertical divider profiles: two boundary lines; the 3 cm channel between them stays completely empty.
- for(let i=1;i<cols;i++){
-   const xx=x+edge+i*clearW+(i-1)*gap;
-   add(`<path d="M${xx} ${y+edge} V${y+fh-edge} M${xx+gap} ${y+edge} V${y+fh-edge}" class="outline"/>`);
- }
- // Horizontal divider profiles: the channel between the two lines stays completely empty.
- for(let j=1;j<rows;j++){
-   const yy=y+edge+j*clearH+(j-1)*gap;
-   add(`<path d="M${x+edge} ${yy} H${x+fw-edge} M${x+edge} ${yy+gap} H${x+fw-edge}" class="outline"/>`);
- }
- // Overall width and height.
- const dy=y-9;
- add(`<path d="M${x} ${y-1} V${dy-2} M${x+fw} ${y-1} V${dy-2} M${x} ${dy} H${x+fw}" class="dimension"/>`);
- add(`<text x="${x+fw/2}" y="${dy-2}" text-anchor="middle" class="measure">${cm(fw)} cm</text>`);
- const dx=x-8;
- add(`<path d="M${x-1} ${y} H${dx-2} M${x-1} ${y+fh} H${dx-2} M${dx} ${y} V${y+fh}" class="dimension"/>`);
- add(`<text x="${dx-2}" y="${y+fh/2}" text-anchor="middle" transform="rotate(-90 ${dx-2} ${y+fh/2})" class="measure">${cm(fh)} cm</text>`);
- // Individual clear panel dimensions: width inside each cell, height beside each cell.
- for(let j=0;j<rows;j++){
-   const py=y+edge+j*(clearH+gap);
-   for(let i=0;i<cols;i++){
-     const px=x+edge+i*(clearW+gap);
-     const cy=py+clearH/2, cx=px+clearW/2;
-     add(`<path d="M${px} ${cy} H${px+clearW} M${px} ${cy-1.2} V${cy+1.2} M${px+clearW} ${cy-1.2} V${cy+1.2}" class="dimension"/>`);
-     add(`<text x="${cx}" y="${cy-1.8}" text-anchor="middle" class="measure">${cm(clearW)} cm</text>`);
-     const vx=px+clearW-2.2;
-     add(`<path d="M${vx} ${py} V${py+clearH} M${vx-1.2} ${py} H${vx+1.2} M${vx-1.2} ${py+clearH} H${vx+1.2}" class="dimension"/>`);
-     add(`<text x="${vx-1.8}" y="${cy}" text-anchor="middle" transform="rotate(-90 ${vx-1.8} ${cy})" class="measure">${cm(clearH)} cm</text>`);
+ let sectionX=[];
+ let cursor=x;
+
+ // Draw each 6 m section. Outer frames, inner frames and cells are editable SVG objects.
+ for(let s=0;s<segmentWidths.length;s++){
+   const sw=segmentWidths[s], sc=sectionCols[s], netW=sw-2*edge;
+   sectionX.push(cursor);
+   add(`<rect x="${cursor}" y="${y}" width="${sw}" height="${fh}" class="outline"/>`);
+   add(`<rect x="${cursor+edge}" y="${y+edge}" width="${netW}" height="${innerH}" class="outline"/>`);
+   const cellW=(netW-(sc-1)*gap)/sc;
+   for(let r=0;r<rows;r++){
+     const py=y+edge+r*(cellHeights+gap);
+     for(let c=0;c<sc;c++){
+       const px=cursor+edge+c*(cellW+gap);
+       add(`<rect x="${px}" y="${py}" width="${cellW}" height="${cellHeights}" class="outline"/>`);
+       // Width labels and their interrupted horizontal dimension line appear only
+       // in the top row, matching the approved example.
+       if(r===0){
+         const cy=py+cellHeights/2, cx=px+cellW/2;
+         const label=cm(cellW)+' cm';
+         const halfGap=Math.max(18,label.length*2.95)+2.5;
+         add(`<path d="M${px} ${cy} H${cx-halfGap} M${cx+halfGap} ${cy} H${px+cellW}" class="dimension"/>`);
+         add(`<text x="${cx}" y="${cy+3.5}" text-anchor="middle" class="measure">${label}</text>`);
+       }
+     }
    }
+   cursor+=sw;
  }
- const style=`<style>.outline{fill:none;stroke:#333;stroke-width:.22}.dimension{fill:none;stroke:#66829a;stroke-width:.14}.measure{font-family:Arial,sans-serif;font-size:3.5px;fill:#315f80}</style>`;
+
+ // Top dimensions: each section has an outer width and its net inner width.
+ for(let s=0;s<segmentWidths.length;s++){
+   const sx=sectionX[s],sw=segmentWidths[s],netW=sw-2*edge;
+   const outerY=y-43,innerY=y-17;
+   add(`<path d="M${sx} ${y-1} V${outerY-3} M${sx+sw} ${y-1} V${outerY-3} M${sx} ${outerY} H${sx+sw}" class="dimension"/>`);
+   add(`<text x="${sx+sw/2}" y="${outerY-6}" text-anchor="middle" class="measure">${cm(sw)} cm</text>`);
+   add(`<path d="M${sx+edge} ${y+edge-1} V${innerY-3} M${sx+sw-edge} ${y+edge-1} V${innerY-3} M${sx+edge} ${innerY} H${sx+sw-edge}" class="dimension"/>`);
+   add(`<text x="${sx+sw/2}" y="${innerY-6}" text-anchor="middle" class="measure">${cm(netW)} cm</text>`);
+ }
+
+ // Total width at the bottom for a multi-section frame: inner/net dimension
+ // is nearer to the frame; outside/overall dimension is farther away.
+ if(isSplit){
+   const innerLineY=y+fh+29,outerLineY=y+fh+57;
+   add(`<path d="M${x+edge} ${y+fh-edge+1} V${innerLineY+3} M${x+fw-edge} ${y+fh-edge+1} V${innerLineY+3} M${x+edge} ${innerLineY} H${x+fw-edge}" class="dimension"/>`);
+   add(`<text x="${x+fw/2}" y="${innerLineY-6}" text-anchor="middle" class="measure">${cm(fw-2*edge)} cm</text>`);
+   add(`<path d="M${x} ${y+fh+1} V${outerLineY+3} M${x+fw} ${y+fh+1} V${outerLineY+3} M${x} ${outerLineY} H${x+fw}" class="dimension"/>`);
+   add(`<text x="${x+fw/2}" y="${outerLineY-6}" text-anchor="middle" class="measure">${cm(fw)} cm</text>`);
+ }else{
+   const dimY=y-43,netY=y-17;
+   add(`<path d="M${x} ${y-1} V${dimY-3} M${x+fw} ${y-1} V${dimY-3} M${x} ${dimY} H${x+fw}" class="dimension"/>`);
+   add(`<text x="${x+fw/2}" y="${dimY-6}" text-anchor="middle" class="measure">${cm(fw)} cm</text>`);
+   add(`<path d="M${x+edge} ${y+edge-1} V${netY-3} M${x+fw-edge} ${y+edge-1} V${netY-3} M${x+edge} ${netY} H${x+fw-edge}" class="dimension"/>`);
+   add(`<text x="${x+fw/2}" y="${netY-6}" text-anchor="middle" class="measure">${cm(fw-2*edge)} cm</text>`);
+ }
+
+ // Left-side total and net heights.
+ const dxOuter=x-43,dxInner=x-17;
+ add(`<path d="M${x-1} ${y} H${dxOuter-3} M${x-1} ${y+fh} H${dxOuter-3} M${dxOuter} ${y} V${y+fh}" class="dimension"/>`);
+ add(`<text x="${dxOuter-5}" y="${y+fh/2}" text-anchor="middle" transform="rotate(-90 ${dxOuter-5} ${y+fh/2})" class="measure">${cm(fh)} cm</text>`);
+ add(`<path d="M${x+edge-1} ${y+edge} H${dxInner-3} M${x+edge-1} ${y+edge+innerH} H${dxInner-3} M${dxInner} ${y+edge} V${y+edge+innerH}" class="dimension"/>`);
+ add(`<text x="${dxInner-5}" y="${y+fh/2}" text-anchor="middle" transform="rotate(-90 ${dxInner-5} ${y+fh/2})" class="measure">${cm(innerH)} cm</text>`);
+
+ // Row clear heights appear on the far right, once per row.
+ const rowLabelX=x+fw+totalJoints*0+22;
+ for(let r=0;r<rows;r++){
+   const py=y+edge+r*(cellHeights+gap),cy=py+cellHeights/2;
+   add(`<text x="${rowLabelX}" y="${cy}" text-anchor="middle" transform="rotate(-90 ${rowLabelX} ${cy})" class="measure">${cm(cellHeights)} cm</text>`);
+ }
+
+ const style=`<style>.outline{fill:none;stroke:#343a40;stroke-width:.22}.dimension{fill:none;stroke:#71899a;stroke-width:.14}.measure{font-family:Arial,sans-serif;font-size:10.5833px;fill:#315f80}</style>`;
  const inner=`${style}${parts.join('')}`;
  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${vw}cm" height="${vh}cm" viewBox="0 0 ${vw} ${vh}">${inner}</svg>`;
- const root=el('drawing'); root.setAttribute('viewBox',`0 0 ${vw} ${vh}`); root.setAttribute('width',vw); root.setAttribute('height',vh); root.setAttribute('preserveAspectRatio','xMidYMid meet'); root.innerHTML=inner; exportSvg=svg;
+ const root=el('drawing');
+ root.setAttribute('viewBox',`0 0 ${vw} ${vh}`);
+ root.setAttribute('width',vw);root.setAttribute('height',vh);
+ root.setAttribute('preserveAspectRatio','xMidYMid meet');
+ root.innerHTML=inner;
+ exportSvg=svg;
  return true;
 }
-el('update').addEventListener('click',()=>render(false));
-['w','h','cols','rows','reduction','edge','gap'].forEach(id=>el(id).addEventListener('input',render));
-el('svg').addEventListener('click',()=>{if(!render(true))return;const blob=new Blob([exportSvg],{type:'image/svg+xml;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`tabela_${el('w').value}x${el('h').value}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1200)});
+function renderForDownload(){if(!render()){alert(lastError||'Ölçüleri kontrol edin.');return false;}return true;}
+el('update').addEventListener('click',()=>{if(!render()) alert(lastError||'Ölçüleri kontrol edin.');});
+// Do not validate while the user is typing. Keep the last valid drawing visible.
+// Validation runs only when Update or an export button is pressed.
+el('svg').addEventListener('click',()=>{if(!renderForDownload())return;const blob=new Blob([exportSvg],{type:'image/svg+xml;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`tabela_${el('w').value}x${el('h').value}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1200)});
 el('jpg').addEventListener('click',()=>{
- if(!render(true))return;
+ if(!renderForDownload())return;
  const blob=new Blob([exportSvg],{type:'image/svg+xml;charset=utf-8'});
  const url=URL.createObjectURL(blob);
  const img=new Image();
@@ -135,7 +229,145 @@ el('jpg').addEventListener('click',()=>{
  img.onerror=()=>{URL.revokeObjectURL(url);alert('JPG oluşturulamadı. SVG indirmeyi deneyin.')};
  img.src=url;
 });
-el('pdf').addEventListener('click',()=>{if(!render(true))return;const win=window.open('','_blank');if(!win){alert('Açılır pencereye izin verin.');return}win.document.write('<!doctype html><html><head><title>Tabela teknik çizim</title><style>@page{size:auto;margin:8mm}body{margin:0}svg{width:100%;height:auto}</style></head><body>'+exportSvg+'</body></html>');win.document.close();win.onload=()=>win.print()});
+
+function pdfEscape(t){return String(t).replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)');}
+function pdfColor(value){
+ const h=(value||'#000000').trim();
+ let m=h.match(/^#([0-9a-f]{6})$/i);
+ if(m){const n=m[1];return [parseInt(n.slice(0,2),16)/255,parseInt(n.slice(2,4),16)/255,parseInt(n.slice(4,6),16)/255];}
+ m=h.match(/^#([0-9a-f]{3})$/i);
+ if(m)return m[1].split('').map(c=>parseInt(c+c,16)/255);
+ m=h.match(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/i);
+ if(m)return [Number(m[1])/255,Number(m[2])/255,Number(m[3])/255];
+ return [0,0,0];
+}
+function parseSvgCss(root){
+ const map={};
+ root.querySelectorAll('style').forEach(st=>{
+   const re=/\.([a-zA-Z0-9_-]+)\s*\{([^}]*)\}/g;let m;
+   while((m=re.exec(st.textContent||''))){
+     const props={};
+     (m[2].match(/[a-z-]+\s*:[^;]+/g)||[]).forEach(pair=>{
+       const ix=pair.indexOf(':');props[pair.slice(0,ix).trim()]=pair.slice(ix+1).trim();
+     });
+     map[m[1]]=props;
+   }
+ });
+ return map;
+}
+function svgPathToPdf(d,scale,pageHeight){
+ const tokens=d.match(/[A-Za-z]|[-+]?(?:\d*\.?\d+)(?:[eE][-+]?\d+)?/g)||[];
+ let i=0,cmd='',x=0,y=0,sx=0,sy=0,out=[];
+ const p=(a,b)=>`${(a*scale).toFixed(3)} ${(pageHeight-b*scale).toFixed(3)}`;
+ while(i<tokens.length){
+   if(/[A-Za-z]/.test(tokens[i]))cmd=tokens[i++];
+   const rel=cmd===cmd.toLowerCase(),upper=cmd.toUpperCase();
+   if(upper==='M'||upper==='L'){
+     if(i+1>=tokens.length)break;
+     let nx=Number(tokens[i++]),ny=Number(tokens[i++]);
+     if(rel){nx+=x;ny+=y;}
+     x=nx;y=ny;
+     if(upper==='M'){sx=x;sy=y;out.push(`${p(x,y)} m`);cmd=rel?'l':'L';}
+     else out.push(`${p(x,y)} l`);
+   }else if(upper==='H'){
+     if(i>=tokens.length)break;
+     let nx=Number(tokens[i++]);if(rel)nx+=x;x=nx;out.push(`${p(x,y)} l`);
+   }else if(upper==='V'){
+     if(i>=tokens.length)break;
+     let ny=Number(tokens[i++]);if(rel)ny+=y;y=ny;out.push(`${p(x,y)} l`);
+   }else if(upper==='Z'){
+     x=sx;y=sy;out.push('h');cmd='';
+   }else{
+     // This drawing generator uses only M/L/H/V/Z. Unsupported SVG path
+     // commands are deliberately skipped rather than rendered incorrectly.
+     break;
+   }
+ }
+ return out.join('\n');
+}
+function svgToExactPdf(svgText){
+ const doc=new DOMParser().parseFromString(svgText,'image/svg+xml');
+ const root=doc.documentElement;
+ const widthMatch=(root.getAttribute('width')||'').match(/([\d.]+)\s*cm/);
+ const heightMatch=(root.getAttribute('height')||'').match(/([\d.]+)\s*cm/);
+ if(!widthMatch||!heightMatch)throw new Error('SVG santimetre sayfa ölçüsü okunamadı.');
+ const wCm=Number(widthMatch[1]),hCm=Number(heightMatch[1]);
+ if(!(wCm>0&&hCm>0))throw new Error('PDF sayfa ölçüsü geçersiz.');
+ const scale=72/2.54, pageW=wCm*scale, pageH=hCm*scale;
+ const styles=parseSvgCss(root),ops=[];
+ const fmt=n=>Number(n).toFixed(3);
+ const hexText=s=>pdfEscape(s.replace(/\s+/g,' '));
+ const helvWidths={' ':278,'c':500,'m':833,'C':667,'M':833};
+ const charWidth=c=>/\d/.test(c)?556:(helvWidths[c]||556);
+ root.querySelectorAll('rect,path,text').forEach(node=>{
+   const cls=(node.getAttribute('class')||'').split(/\s+/)[0];
+   const st=styles[cls]||{};
+   if(node.tagName==='rect'){
+     const x=Number(node.getAttribute('x')||0),y=Number(node.getAttribute('y')||0);
+     const w=Number(node.getAttribute('width')||0),h=Number(node.getAttribute('height')||0);
+     const sw=parseFloat(st['stroke-width']||node.getAttribute('stroke-width')||0.22)*scale;
+     const color=pdfColor(st.stroke||node.getAttribute('stroke')||'#333333');
+     ops.push(`q ${fmt(color[0])} ${fmt(color[1])} ${fmt(color[2])} RG ${fmt(sw)} w ${fmt(x*scale)} ${fmt(pageH-(y+h)*scale)} ${fmt(w*scale)} ${fmt(h*scale)} re S Q`);
+   }else if(node.tagName==='path'){
+     const sw=parseFloat(st['stroke-width']||node.getAttribute('stroke-width')||0.14)*scale;
+     const color=pdfColor(st.stroke||node.getAttribute('stroke')||'#71899a');
+     const path=svgPathToPdf(node.getAttribute('d')||'',scale,pageH);
+     if(path)ops.push(`q ${fmt(color[0])} ${fmt(color[1])} ${fmt(color[2])} RG ${fmt(sw)} w ${path} S Q`);
+   }else if(node.tagName==='text'){
+     const raw=(node.textContent||'').trim();
+     if(!raw)return;
+     const x=Number(node.getAttribute('x')||0),y=Number(node.getAttribute('y')||0);
+     const fontSize=parseFloat(st['font-size']||'10.5833');
+     const sizePt=fontSize*scale;
+     const color=pdfColor(st.fill||'#315f80');
+     const anchor=node.getAttribute('text-anchor')||'start';
+     const widthPt=[...raw].reduce((sum,ch)=>sum+charWidth(ch),0)*sizePt/1000;
+     let angle=0,tx=x,ty=y;
+     const tr=(node.getAttribute('transform')||'').match(/rotate\(\s*([-+.\d]+)\s+([-+.\d]+)\s+([-+.\d]+)\s*\)/);
+     if(tr){
+       const deg=Number(tr[1]),cx=Number(tr[2]),cy=Number(tr[3]),rad=deg*Math.PI/180;
+       tx=cx+Math.cos(rad)*(x-cx)-Math.sin(rad)*(y-cy);
+       ty=cy+Math.sin(rad)*(x-cx)+Math.cos(rad)*(y-cy);
+       angle=-deg*Math.PI/180;
+     }
+     let bx=tx*scale,by=(hCm-ty)*scale;
+     const ca=Math.cos(angle),sa=Math.sin(angle);
+     if(anchor==='middle'){bx-=ca*widthPt/2;by-=sa*widthPt/2;}
+     if(anchor==='end'){bx-=ca*widthPt;by-=sa*widthPt;}
+     ops.push(`q ${fmt(color[0])} ${fmt(color[1])} ${fmt(color[2])} rg BT /F1 ${fmt(sizePt)} Tf ${fmt(ca)} ${fmt(sa)} ${fmt(-sa)} ${fmt(ca)} ${fmt(bx)} ${fmt(by)} Tm (${hexText(raw)}) Tj ET Q`);
+   }
+ });
+ const stream=ops.join('\n')+'\n';
+ const objects=[];
+ objects.push('<< /Type /Catalog /Pages 2 0 R >>');
+ objects.push('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+ objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageW)} ${fmt(pageH)}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>`);
+ objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+ objects.push(`<< /Length ${new TextEncoder().encode(stream).length} >>\nstream\n${stream}endstream`);
+ let pdf='%PDF-1.4\n%\xE2\xE3\xCF\xD3\n',offsets=[0];
+ objects.forEach((obj,i)=>{offsets.push(new TextEncoder().encode(pdf).length);pdf+=`${i+1} 0 obj\n${obj}\nendobj\n`;});
+ const xref=new TextEncoder().encode(pdf).length;
+ pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`;
+ for(let i=1;i<offsets.length;i++)pdf+=`${String(offsets[i]).padStart(10,'0')} 00000 n \n`;
+ pdf+=`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+ return new Blob([pdf],{type:'application/pdf'});
+}
+el('pdf').addEventListener('click',()=>{
+ if(!renderForDownload())return;
+ try{
+   const pdfBlob=svgToExactPdf(exportSvg);
+   const url=URL.createObjectURL(pdfBlob);
+   const a=document.createElement('a');a.href=url;
+   a.download=`tabela_${el('w').value}x${el('h').value}_net_olcu.pdf`;
+   a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+ }catch(err){
+   alert('PDF oluşturulamadı: '+(err.message||'Bilinmeyen hata'));
+ }
+});
+
 render();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(()=>{}));
+}
 </script>
 </body></html>
