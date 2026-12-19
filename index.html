@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tabela Teknik Çizim</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef0f1;color:#252525;font:14px Arial,sans-serif}
+header{background:#fff;padding:16px 22px;border-bottom:1px solid #d5d5d5}h1{font-size:20px;margin:0 0 5px}header p{margin:0;color:#666}
+main{max-width:1250px;margin:16px auto;padding:0 14px;display:grid;grid-template-columns:285px minmax(0,1fr);gap:14px}
+.panel,.preview{background:#fff;border:1px solid #d5d7d9;border-radius:7px}.panel{padding:15px;height:max-content}
+h2{font-size:15px;margin:0 0 12px}.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{display:block;font-size:12px;color:#444;margin:11px 0 5px}
+input{width:100%;padding:9px;border:1px solid #b9b9b9;border-radius:4px;font-size:14px}
+button{width:100%;padding:10px;margin-top:9px;border:1px solid #666;border-radius:4px;background:#fff;font-weight:bold;cursor:pointer}
+button.primary{background:#333;color:white}.preview{padding:12px;min-width:0}
+.preview-title{font-weight:bold;font-size:13px;margin-bottom:10px}
+#drawing{display:block;width:100%;height:auto;min-height:0;background:#fff;overflow:visible}
+.result{margin-top:12px;background:#f7f7f7;border:1px solid #ddd;border-radius:4px;padding:10px;line-height:1.6;font-size:13px}
+.note{font-size:11px;color:#666;line-height:1.4}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+@media print{body{background:white}header,.panel,.preview-title{display:none!important}main{display:block;margin:0;padding:0}.preview{border:0;padding:0}#drawing{width:100%;min-height:0}}
+</style></head>
+<body>
+<header><h1>Tabela Teknik Çizim Uygulaması</h1><p>İnce çizgili, santimetre ölçülü ön görünüş • SVG ve PDF çıktısı</p></header>
+<main>
+<section class="panel">
+<h2>Ölçü ayarları</h2>
+<div class="row">
+ <div><label for="w">Tabela genişliği (cm)</label><input id="w" type="number" min="1" value="300"></div>
+ <div><label for="h">Tabela yüksekliği (cm)</label><input id="h" type="number" min="1" value="150"></div>
+</div>
+<div class="row">
+ <div><label for="cols">En bölme sayısı</label><input id="cols" type="number" min="1" value="3"></div>
+ <div><label for="rows">Boy bölme sayısı</label><input id="rows" type="number" min="1" value="1"></div>
+ <div><label for="reduction">Küçültme (cm)</label><input id="reduction" type="number" min="0" step="0.1" value="1"></div>
+</div>
+<div class="row">
+ <div><label for="edge">Kenar payı (cm)</label><input id="edge" type="number" min="0" step="0.1" value="3"></div>
+ <div><label for="gap">Ara profil (cm)</label><input id="gap" type="number" min="0" step="0.1" value="3"></div>
+</div>
+<button class="primary" id="update">Çizimi güncelle</button>
+<button id="svg">SVG indir (CorelDRAW)</button>
+<button id="jpg">JPG indir</button>
+<button id="pdf">PDF yazdır / kaydet</button>
+
+</section>
+<section class="preview">
+<div class="preview-title">TEKNİK ÇİZİM ÖNİZLEMESİ</div>
+<svg id="drawing" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 210" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Tabela ölçülendirme çizimi"></svg>
+</section>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+let exportSvg='';
+const cm=v=>String(Math.round(v));
+function render(showErrors=false){
+ const w=Number(el('w').value),h=Number(el('h').value);
+ const cols=Math.floor(Number(el('cols').value)),rows=Math.floor(Number(el('rows').value));
+ const r=Number(el('reduction').value),edge=Number(el('edge').value),gap=Number(el('gap').value);
+ if(![w,h,cols,rows,r,edge,gap].every(Number.isFinite)||w<=0||h<=0||cols<1||rows<1||r<0||edge<0||gap<0){
+   if(showErrors) alert('Lütfen geçerli ölçüler girin.'); return false;
+ }
+ const fw=w-r,fh=h-r;
+ const clearW=(fw-2*edge-(cols-1)*gap)/cols;
+ const clearH=(fh-2*edge-(rows-1)*gap)/rows;
+ if(fw<=0||fh<=0||clearW<=0||clearH<=0){
+   if(showErrors) alert('Kenar ve ara profil payları toplam ölçüye sığmıyor. Ölçüleri kontrol edip tekrar deneyin.'); return false;
+ }
+ const left=22,top=25,right=14,bottom=18;
+ const vw=left+fw+right,vh=top+fh+bottom;
+ const x=left,y=top;
+ let parts=[]; const add=t=>parts.push(t);
+ add(`<rect x="${x}" y="${y}" width="${fw}" height="${fh}" class="outline"/>`);
+ add(`<rect x="${x+edge}" y="${y+edge}" width="${fw-2*edge}" height="${fh-2*edge}" class="outline"/>`);
+ // Vertical divider profiles: two boundary lines; the 3 cm channel between them stays completely empty.
+ for(let i=1;i<cols;i++){
+   const xx=x+edge+i*clearW+(i-1)*gap;
+   add(`<path d="M${xx} ${y+edge} V${y+fh-edge} M${xx+gap} ${y+edge} V${y+fh-edge}" class="outline"/>`);
+ }
+ // Horizontal divider profiles: the channel between the two lines stays completely empty.
+ for(let j=1;j<rows;j++){
+   const yy=y+edge+j*clearH+(j-1)*gap;
+   add(`<path d="M${x+edge} ${yy} H${x+fw-edge} M${x+edge} ${yy+gap} H${x+fw-edge}" class="outline"/>`);
+ }
+ // Overall width and height.
+ const dy=y-9;
+ add(`<path d="M${x} ${y-1} V${dy-2} M${x+fw} ${y-1} V${dy-2} M${x} ${dy} H${x+fw}" class="dimension"/>`);
+ add(`<text x="${x+fw/2}" y="${dy-2}" text-anchor="middle" class="measure">${cm(fw)} cm</text>`);
+ const dx=x-8;
+ add(`<path d="M${x-1} ${y} H${dx-2} M${x-1} ${y+fh} H${dx-2} M${dx} ${y} V${y+fh}" class="dimension"/>`);
+ add(`<text x="${dx-2}" y="${y+fh/2}" text-anchor="middle" transform="rotate(-90 ${dx-2} ${y+fh/2})" class="measure">${cm(fh)} cm</text>`);
+ // Individual clear panel dimensions: width inside each cell, height beside each cell.
+ for(let j=0;j<rows;j++){
+   const py=y+edge+j*(clearH+gap);
+   for(let i=0;i<cols;i++){
+     const px=x+edge+i*(clearW+gap);
+     const cy=py+clearH/2, cx=px+clearW/2;
+     add(`<path d="M${px} ${cy} H${px+clearW} M${px} ${cy-1.2} V${cy+1.2} M${px+clearW} ${cy-1.2} V${cy+1.2}" class="dimension"/>`);
+     add(`<text x="${cx}" y="${cy-1.8}" text-anchor="middle" class="measure">${cm(clearW)} cm</text>`);
+     const vx=px+clearW-2.2;
+     add(`<path d="M${vx} ${py} V${py+clearH} M${vx-1.2} ${py} H${vx+1.2} M${vx-1.2} ${py+clearH} H${vx+1.2}" class="dimension"/>`);
+     add(`<text x="${vx-1.8}" y="${cy}" text-anchor="middle" transform="rotate(-90 ${vx-1.8} ${cy})" class="measure">${cm(clearH)} cm</text>`);
+   }
+ }
+ const style=`<style>.outline{fill:none;stroke:#333;stroke-width:.22}.dimension{fill:none;stroke:#66829a;stroke-width:.14}.measure{font-family:Arial,sans-serif;font-size:3.5px;fill:#315f80}</style>`;
+ const inner=`${style}${parts.join('')}`;
+ const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${vw}cm" height="${vh}cm" viewBox="0 0 ${vw} ${vh}">${inner}</svg>`;
+ const root=el('drawing'); root.setAttribute('viewBox',`0 0 ${vw} ${vh}`); root.setAttribute('width',vw); root.setAttribute('height',vh); root.setAttribute('preserveAspectRatio','xMidYMid meet'); root.innerHTML=inner; exportSvg=svg;
+ return true;
+}
+el('update').addEventListener('click',()=>render(false));
+['w','h','cols','rows','reduction','edge','gap'].forEach(id=>el(id).addEventListener('input',render));
+el('svg').addEventListener('click',()=>{if(!render(true))return;const blob=new Blob([exportSvg],{type:'image/svg+xml;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`tabela_${el('w').value}x${el('h').value}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1200)});
+el('jpg').addEventListener('click',()=>{
+ if(!render(true))return;
+ const blob=new Blob([exportSvg],{type:'image/svg+xml;charset=utf-8'});
+ const url=URL.createObjectURL(blob);
+ const img=new Image();
+ img.onload=()=>{
+   const scale=3;
+   const canvas=document.createElement('canvas');
+   canvas.width=Math.max(1200,Math.round(img.width*scale));
+   canvas.height=Math.max(700,Math.round(img.height*scale));
+   const ctx=canvas.getContext('2d');
+   ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
+   ctx.drawImage(img,0,0,canvas.width,canvas.height);
+   URL.revokeObjectURL(url);
+   canvas.toBlob(jpeg=>{
+     const jpgUrl=URL.createObjectURL(jpeg);
+     const a=document.createElement('a');a.href=jpgUrl;
+     a.download=`tabela_${el('w').value}x${el('h').value}.jpg`;
+     a.click();setTimeout(()=>URL.revokeObjectURL(jpgUrl),1500);
+   },'image/jpeg',0.96);
+ };
+ img.onerror=()=>{URL.revokeObjectURL(url);alert('JPG oluşturulamadı. SVG indirmeyi deneyin.')};
+ img.src=url;
+});
+el('pdf').addEventListener('click',()=>{if(!render(true))return;const win=window.open('','_blank');if(!win){alert('Açılır pencereye izin verin.');return}win.document.write('<!doctype html><html><head><title>Tabela teknik çizim</title><style>@page{size:auto;margin:8mm}body{margin:0}svg{width:100%;height:auto}</style></head><body>'+exportSvg+'</body></html>');win.document.close();win.onload=()=>win.print()});
+render();
+</script>
+</body></html>
