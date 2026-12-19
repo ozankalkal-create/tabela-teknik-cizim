@@ -207,65 +207,46 @@ el('update').addEventListener('click',()=>{if(!render()) alert(lastError||'Ölç
 el('svg').addEventListener('click',()=>{if(!renderForDownload())return;const blob=new Blob([exportSvg],{type:'image/svg+xml;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`tabela_${el('w').value}x${el('h').value}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1200)});
 el('jpg').addEventListener('click',()=>{
  if(!renderForDownload())return;
- const blob=new Blob([exportSvg],{type:'image/svg+xml;charset=utf-8'});
- const url=URL.createObjectURL(blob);
- const img=new Image();
- img.onload=()=>{
-   const scale=3;
-   const canvas=document.createElement('canvas');
-   canvas.width=Math.max(1600,Math.round((img.naturalWidth||img.width)*scale));
-   canvas.height=Math.max(900,Math.round((img.naturalHeight||img.height)*scale));
-   const ctx=canvas.getContext('2d');
-   if(!ctx){URL.revokeObjectURL(url);alert('JPG oluşturulamadı.');return;}
-   ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
-   ctx.drawImage(img,0,0,canvas.width,canvas.height);
-   URL.revokeObjectURL(url);
-
-   const filename=`tabela_${el('w').value}x${el('h').value}.jpg`;
-   const saveBlob=(jpgBlob)=>{
-     if(!jpgBlob){alert('JPG oluşturulamadı. SVG indirmeyi deneyin.');return;}
-     const jpgUrl=URL.createObjectURL(jpgBlob);
-     const a=document.createElement('a');
-     a.href=jpgUrl;
-     a.download=filename;
-     a.style.display='none';
-     document.body.appendChild(a);
-     a.click();
-     a.remove();
-     setTimeout(()=>URL.revokeObjectURL(jpgUrl),10000);
+ try{
+   const doc=new DOMParser().parseFromString(exportSvg,'image/svg+xml');
+   const svg=doc.documentElement;
+   const vb=(svg.getAttribute('viewBox')||'0 0 360 210').trim().split(/[ ,]+/).map(Number);
+   const viewW=vb[2],viewH=vb[3];
+   if(!(viewW>0&&viewH>0))throw new Error('Geçersiz çizim boyutu');
+   // Limit raster output to 4000 px on the longest side for mobile browsers.
+   const factor=4000/Math.max(viewW,viewH);
+   const pixelW=Math.max(1,Math.round(viewW*factor));
+   const pixelH=Math.max(1,Math.round(viewH*factor));
+   svg.setAttribute('width',pixelW+'px');
+   svg.setAttribute('height',pixelH+'px');
+   const svgBlob=new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'});
+   const svgUrl=URL.createObjectURL(svgBlob);
+   const img=new Image();
+   img.onload=()=>{
+     try{
+       const canvas=document.createElement('canvas');
+       canvas.width=pixelW;canvas.height=pixelH;
+       const ctx=canvas.getContext('2d');
+       if(!ctx)throw new Error('Canvas açılamadı');
+       ctx.fillStyle='#fff';ctx.fillRect(0,0,pixelW,pixelH);
+       ctx.drawImage(img,0,0,pixelW,pixelH);
+       canvas.toBlob(blob=>{
+         URL.revokeObjectURL(svgUrl);
+         if(!blob){alert('JPG oluşturulamadı. Tarayıcı belleği yetersiz olabilir.');return;}
+         const jpgUrl=URL.createObjectURL(blob);
+         const link=document.createElement('a');
+         link.href=jpgUrl;
+         link.download=`tabela_${el('w').value}x${el('h').value}.jpg`;
+         document.body.appendChild(link);link.click();link.remove();
+         setTimeout(()=>URL.revokeObjectURL(jpgUrl),15000);
+       },'image/jpeg',0.95);
+     }catch(err){URL.revokeObjectURL(svgUrl);alert('JPG oluşturulamadı: '+err.message);}
    };
-
-   try{
-     if(canvas.toBlob){
-       canvas.toBlob(saveBlob,'image/jpeg',0.96);
-     }else{
-       const data=canvas.toDataURL('image/jpeg',0.96);
-       const a=document.createElement('a');
-       a.href=data;
-       a.download=filename;
-       document.body.appendChild(a);
-       a.click();
-       a.remove();
-     }
-   }catch(err){
-     alert('JPG kaydedilemedi. Tarayıcı indirme iznini kontrol edin.');
-   }
- };
- img.onerror=()=>{URL.revokeObjectURL(url);alert('JPG oluşturulamadı. SVG indirmeyi deneyin.')};
- img.src=url;
+   img.onerror=()=>{URL.revokeObjectURL(svgUrl);alert('Çizim JPG formatına dönüştürülemedi.');};
+   img.src=svgUrl;
+ }catch(err){alert('JPG hazırlama hatası: '+err.message);}
 });
 
-function pdfEscape(t){return String(t).replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)');}
-function pdfColor(value){
- const h=(value||'#000000').trim();
- let m=h.match(/^#([0-9a-f]{6})$/i);
- if(m){const n=m[1];return [parseInt(n.slice(0,2),16)/255,parseInt(n.slice(2,4),16)/255,parseInt(n.slice(4,6),16)/255];}
- m=h.match(/^#([0-9a-f]{3})$/i);
- if(m)return m[1].split('').map(c=>parseInt(c+c,16)/255);
- m=h.match(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/i);
- if(m)return [Number(m[1])/255,Number(m[2])/255,Number(m[3])/255];
- return [0,0,0];
-}
 function parseSvgCss(root){
  const map={};
  root.querySelectorAll('style').forEach(st=>{
