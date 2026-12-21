@@ -291,6 +291,21 @@ function svgPathToPdf(d,scale,pageHeight){
  }
  return out.join('\n');
 }
+
+function pdfColor(value){
+ const v=String(value||'#000000').trim().toLowerCase();
+ if(v==='none'||v==='transparent')return [0,0,0];
+ const named={black:'#000000',white:'#ffffff',red:'#ff0000',blue:'#0000ff',green:'#008000',gray:'#808080',grey:'#808080'};
+ const c=named[v]||v;
+ let m=c.match(/^#([0-9a-f]{3})$/i);
+ if(m){const h=m[1];return [0,1,2].map(i=>parseInt(h[i]+h[i],16)/255);}
+ m=c.match(/^#([0-9a-f]{6})$/i);
+ if(m)return [0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16)/255);
+ m=c.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+ if(m)return [Number(m[1]),Number(m[2]),Number(m[3])].map(n=>Math.max(0,Math.min(255,n))/255);
+ return [0,0,0];
+}
+
 function svgToExactPdf(svgText){
  const doc=new DOMParser().parseFromString(svgText,'image/svg+xml');
  const root=doc.documentElement;
